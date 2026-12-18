@@ -11,7 +11,37 @@ const FANS = [
   { key: 'FAN_5', label: 'High' },
 ];
 
-const INITIAL_STATE = {
+const QUICK_PRESETS = [
+  {
+    key: 'chill',
+    label: 'Chill',
+    sub: '20°C • High',
+    state: { power: true, temp: 20, mode: 'COOL', fan: 'FAN_5', swing: true, powerful: false },
+  },
+  {
+    key: 'comfort',
+    label: 'Comfort',
+    sub: '24°C • Auto',
+    state: { power: true, temp: 24, mode: 'COOL', fan: 'AUTO', swing: true, powerful: false },
+  },
+  {
+    key: 'night',
+    label: 'Night',
+    sub: '26°C • Quiet',
+    state: { power: true, temp: 26, mode: 'COOL', fan: 'QUIET', swing: false, powerful: false },
+  },
+];
+
+const TIMER_OPTIONS = [
+  { label: 'Off', seconds: 0 },
+  { label: '30m', seconds: 30 * 60 },
+  { label: '1h', seconds: 60 * 60 },
+  { label: '2h', seconds: 120 * 60 },
+];
+
+const STORAGE_KEY = 'campus_remote_ac_state_v1';
+
+const DEFAULT_STATE = {
   power: false,
   temp: 24,
   mode: 'COOL',
@@ -22,14 +52,44 @@ const INITIAL_STATE = {
 
 const COOLDOWN_MS = 400;
 
+function loadSavedState() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return DEFAULT_STATE;
+    const parsed = JSON.parse(raw);
+    return { ...DEFAULT_STATE, ...parsed };
+  } catch {
+    return DEFAULT_STATE;
+  }
+}
+
+function saveState(state) {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  } catch {
+    // Ignore storage quota / privacy mode errors
+  }
+}
+
+function formatCountdown(totalSeconds) {
+  const hrs = Math.floor(totalSeconds / 3600);
+  const mins = Math.floor((totalSeconds % 3600) / 60);
+  const secs = totalSeconds % 60;
+  const mm = String(mins).padStart(2, '0');
+  const ss = String(secs).padStart(2, '0');
+  return hrs > 0 ? `${hrs}:${mm}:${ss}` : `${mm}:${ss}`;
+}
+
 export default function App() {
   const [irAvailable, setIrAvailable] = useState(null);
-  const [acState, setAcState] = useState(INITIAL_STATE);
+  const [acState, setAcState] = useState(() => loadSavedState());
   const [toast, setToast] = useState('');
   const [debugInfo, setDebugInfo] = useState(null);
-  const [debugOpen, setDebugOpen] = useState(true);
+  const [debugOpen, setDebugOpen] = useState(false);
+  const [sleepSeconds, setSleepSeconds] = useState(null);
+  const [activeTimerMinutes, setActiveTimerMinutes] = useState(0);
 
-  const stateRef = useRef(INITIAL_STATE);
+  const stateRef = useRef(acState);
   const lastSendAtRef = useRef(0);
   const isSendingRef = useRef(false);
 
@@ -43,10 +103,18 @@ export default function App() {
     window.__toastTimer = setTimeout(() => setToast(''), 2200);
   };
 
-  const sendState = async (overrides = {}) => {
+  const triggerHaptic = () => {
+    if (typeof navigator !== 'undefined' && navigator.vibrate) {
+      navigator.vibrate(25);
+    }
+  };
+
+  const sendState = async (overrides = {}, options = {}) => {
     const now = Date.now();
-    if (isSendingRef.current || now - lastSendAtRef.current < COOLDOWN_MS) {
-      return;
+    if (!options.bypassCooldown) {
+      if (isSendingRef.current || now - lastSendAtRef.current < COOLDOWN_MS) {
+        return;
+      }
     }
 
     const nextState = {
@@ -58,6 +126,13 @@ export default function App() {
     isSendingRef.current = true;
     stateRef.current = nextState;
     setAcState(nextState);
+    saveState(nextState);
+    triggerHaptic();
+
+    if (!nextState.power) {
+      setSleepSeconds(null);
+      setActiveTimerMinutes(0);
+    }
 
     const { frequency, pattern, frames, frame3Hex } = buildDaikinPattern(nextState);
     setDebugInfo({
@@ -82,6 +157,35 @@ export default function App() {
     }
   };
 
+  useEffect(() => {
+    if (sleepSeconds === null) return undefined;
+    if (sleepSeconds <= 0) {
+      setSleepSeconds(null);
+      setActiveTimerMinutes(0);
+      sendState({ power: false }, { bypassCooldown: true });
+      return undefined;
+    }
+
+    const id = setInterval(() => {
+      setSleepSeconds((prev) => (prev !== null && prev > 0 ? prev - 1 : 0));
+    }, 1000);
+
+    return () => clearInterval(id);
+  }, [sleepSeconds]);
+
+  const handleTimerSelect = (seconds) => {
+    triggerHaptic();
+    if (seconds === 0) {
+      setSleepSeconds(null);
+      setActiveTimerMinutes(0);
+      showToast('Sleep timer cancelled');
+      return;
+    }
+    setSleepSeconds(seconds);
+    setActiveTimerMinutes(seconds / 60);
+    showToast(`Sleep timer set for ${seconds / 60}m`);
+  };
+
   const changeTemp = (delta) => {
     const next = Math.max(18, Math.min(30, stateRef.current.temp + delta));
     sendState({ temp: next });
@@ -94,7 +198,7 @@ export default function App() {
       <div className="header">
         <div>
           <h1>CampusRemote</h1>
-          <p>Daikin ARC484B32 • Home Test</p>
+          <p>Daikin ARC484B32 • IR Remote</p>
         </div>
         <span
           className={`status-badge ${
@@ -109,7 +213,17 @@ export default function App() {
         </span>
       </div>
 
-      {/* LCD Display Card */}
+      {/* Future-Ready Device Selector Bar */}
+      <div className="device-bar">
+        <button type="button" className="device-pill active">
+          Home Daikin
+        </button>
+        <button type="button" className="device-pill" disabled>
+          College Devices <span className="soon-tag">Soon</span>
+        </button>
+      </div>
+
+      {/* LCD Display & Power Card */}
       <div className="card">
         <div className={`lcd-display ${power ? 'on' : ''}`}>
           <div className="temp-big">
@@ -136,6 +250,23 @@ export default function App() {
           >
             Power OFF
           </button>
+        </div>
+      </div>
+
+      {/* One-Tap Quick Presets */}
+      <div className="card">
+        <div className="section-label">Quick Presets</div>
+        <div className="grid-3">
+          {QUICK_PRESETS.map((preset) => (
+            <button
+              key={preset.key}
+              className="preset-btn"
+              onClick={() => sendState(preset.state)}
+            >
+              {preset.label}
+              <span>{preset.sub}</span>
+            </button>
+          ))}
         </div>
       </div>
 
@@ -173,7 +304,7 @@ export default function App() {
         </div>
       </div>
 
-      {/* Fan & Extra */}
+      {/* Fan & Options */}
       <div className="card">
         <div className="section-label">Fan Speed</div>
         <div className="grid-3">
@@ -207,63 +338,52 @@ export default function App() {
         </div>
       </div>
 
-      {/* Quick Presets */}
+      {/* In-App Sleep / Off Timer */}
       <div className="card">
-        <div className="section-label">One-Tap Presets</div>
-        <div className="grid-2">
-          <button
-            className="preset-btn"
-            onClick={() =>
-              sendState({
-                power: true,
-                temp: 24,
-                mode: 'COOL',
-                fan: 'AUTO',
-                swing: true,
-                powerful: false,
-              })
-            }
-          >
-            Comfort Cool
-            <span>24°C • Cool • Auto</span>
-          </button>
-          <button
-            className="preset-btn"
-            onClick={() =>
-              sendState({
-                power: true,
-                temp: 20,
-                mode: 'COOL',
-                fan: 'FAN_5',
-                swing: true,
-                powerful: true,
-              })
-            }
-          >
-            Fast Chill
-            <span>20°C • High • Powerful</span>
-          </button>
+        <div className="section-header">
+          <div className="section-label">Sleep Timer</div>
+          {sleepSeconds !== null && (
+            <span className="timer-badge">OFF in {formatCountdown(sleepSeconds)}</span>
+          )}
+        </div>
+        <div className="grid-4">
+          {TIMER_OPTIONS.map((opt) => {
+            const isActive =
+              opt.seconds === 0
+                ? sleepSeconds === null
+                : activeTimerMinutes === opt.seconds / 60 && sleepSeconds !== null;
+            return (
+              <button
+                key={opt.label}
+                className={`chip ${isActive ? 'active' : ''}`}
+                onClick={() => handleTimerSelect(opt.seconds)}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
         </div>
       </div>
 
-      {/* Debug Line */}
-      <div
-        className="card"
-        style={{ padding: '10px 14px', fontSize: 11, color: '#475569' }}
-      >
-        <div
+      {toast && <div className="toast">{toast}</div>}
+
+      {/* Footer & Hidden-by-Default Debug Toggle */}
+      <div className="footer-bar">
+        <button
+          type="button"
+          className="debug-toggle"
           onClick={() => setDebugOpen((v) => !v)}
-          style={{
-            display: 'flex',
-            justifyContent: 'space-between',
-            fontWeight: 600,
-            cursor: 'pointer',
-          }}
         >
-          <span>IR Debug (Frame 3)</span>
-          <span>{debugOpen ? 'Hide' : 'Show'}</span>
-        </div>
-        {debugOpen && (
+          {debugOpen ? 'Hide Debug' : '⚙ Debug'}
+        </button>
+      </div>
+
+      {debugOpen && (
+        <div
+          className="card"
+          style={{ padding: '10px 14px', fontSize: 11, color: '#475569', marginTop: 6 }}
+        >
+          <div style={{ fontWeight: 600 }}>IR Debug (Frame 3)</div>
           <div style={{ marginTop: 6, fontFamily: 'monospace', wordBreak: 'break-all' }}>
             {debugInfo ? (
               <>
@@ -277,10 +397,8 @@ export default function App() {
               <div>No IR frame sent yet</div>
             )}
           </div>
-        )}
-      </div>
-
-      {toast && <div className="toast">{toast}</div>}
+        </div>
+      )}
     </div>
   );
 }
