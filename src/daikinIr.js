@@ -91,8 +91,10 @@ export function buildDaikinPattern({
   frame3[3] = 0x00;
   frame3[4] = 0x00;
 
-  // Byte 5: Mode (upper nibble) + Power (bit 0) + timer flags
-  frame3[5] = ((modeVal & 0x07) << 4) | 0x08 | (power ? 0x01 : 0x00);
+  // Byte 5: Mode (upper nibble) + timer flags (0x08) + Power (bit 0)
+  let byte5 = ((modeVal & 0x07) << 4) | 0x08;
+  byte5 = power ? (byte5 | 0x01) : (byte5 & ~0x01);
+  frame3[5] = byte5;
 
   // Byte 6: Temperature * 2 (default 25C in FAN mode)
   frame3[6] = mode === 'FAN' ? 0x32 : clampedTemp * 2;

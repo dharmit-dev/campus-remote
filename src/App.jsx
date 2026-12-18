@@ -65,7 +65,7 @@ export default function App() {
 
   const changeTemp = (delta) => {
     const next = Math.max(18, Math.min(30, temp + delta));
-    sendState({ power: true, temp: next });
+    sendState({ temp: next });
   };
 
   return (
@@ -144,7 +144,7 @@ export default function App() {
             <button
               key={m}
               className={`chip ${mode === m ? 'active' : ''}`}
-              onClick={() => sendState({ power: true, mode: m })}
+              onClick={() => sendState({ mode: m })}
             >
               {m}
             </button>
@@ -160,7 +160,7 @@ export default function App() {
             <button
               key={f.key}
               className={`chip ${fan === f.key ? 'active' : ''}`}
-              onClick={() => sendState({ power: true, fan: f.key })}
+              onClick={() => sendState({ fan: f.key })}
             >
               {f.label}
             </button>
@@ -173,13 +173,13 @@ export default function App() {
         <div className="grid-2">
           <button
             className={`chip ${swing ? 'active' : ''}`}
-            onClick={() => sendState({ power: true, swing: !swing })}
+            onClick={() => sendState({ swing: !swing })}
           >
             Swing {swing ? 'ON' : 'OFF'}
           </button>
           <button
             className={`chip ${powerful ? 'active' : ''}`}
-            onClick={() => sendState({ power: true, powerful: !powerful })}
+            onClick={() => sendState({ powerful: !powerful })}
           >
             Powerful {powerful ? 'ON' : 'OFF'}
           </button>
