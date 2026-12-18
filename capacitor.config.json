@@ -1,0 +1,6 @@
+{
+  "appId": "com.dharmit.campusremote",
+  "appName": "CampusRemote",
+  "webDir": "dist",
+  "bundledWebRuntime": false
+}
