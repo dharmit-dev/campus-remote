@@ -11,6 +11,6 @@ export async function checkIrAvailable() {
   }
 }
 
-export async function transmitIr(frequency, pattern) {
-  return IrBlaster.transmit({ frequency, pattern });
+export async function transmitIr(frequency, pattern, frames) {
+  return IrBlaster.transmit({ frequency, pattern, frames });
 }

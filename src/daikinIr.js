@@ -20,14 +20,12 @@ export const DAIKIN_FANS = {
 };
 
 // Timing constants (microseconds) for standard Daikin 38kHz protocol
-const HDR_MARK = 3650;
-const HDR_SPACE = 1623;
-const BIT_MARK = 428;
-const ONE_SPACE = 1280;
-const ZERO_SPACE = 428;
-const FRAME_GAP = 29000;
-const WAKE_MARK = 428;
-const WAKE_SPACE = 428;
+const HDR_MARK = 3440;
+const HDR_SPACE = 1720;
+const BIT_MARK = 430;
+const ONE_SPACE = 1300;
+const ZERO_SPACE = 430;
+const FRAME_GAP = 35000;
 
 function checksum(bytes) {
   let sum = 0;
@@ -45,16 +43,24 @@ function encodeByte(byte, out) {
   }
 }
 
-function encodeFrame(bytes, out) {
-  out.push(HDR_MARK, HDR_SPACE);
+function encodeFrame(bytes) {
+  const out = [HDR_MARK, HDR_SPACE];
   for (let i = 0; i < bytes.length; i++) {
     encodeByte(bytes[i], out);
   }
+  // Trailing mark to terminate the final bit space
   out.push(BIT_MARK);
+  return out;
+}
+
+function toHexString(bytes) {
+  return bytes
+    .map((b) => b.toString(16).toUpperCase().padStart(2, '0'))
+    .join(' ');
 }
 
 /**
- * Generates raw microsecond IR timing array for Daikin ARC484B32 AC.
+ * Generates raw microsecond IR timing arrays for Daikin ARC484B32 AC.
  * @param {Object} state
  * @param {boolean} state.power
  * @param {number} state.temp - Celsius (18 to 30)
@@ -75,7 +81,7 @@ export function buildDaikinPattern({
   const modeVal = DAIKIN_MODES[mode] ?? DAIKIN_MODES.COOL;
   const fanVal = DAIKIN_FANS[fan] ?? DAIKIN_FANS.AUTO;
 
-  // Frame 1 (8 bytes) - fixed header
+  // Frame 1 (8 bytes) - header + comfort cleared (byte 6 = 0x00)
   const frame1 = [0x11, 0xDA, 0x27, 0x00, 0xC5, 0x00, 0x00, 0x00];
   frame1[7] = checksum(frame1);
 
@@ -105,27 +111,32 @@ export function buildDaikinPattern({
   // Byte 13: Powerful mode (bit 0)
   frame3[13] = powerful ? 0x01 : 0x00;
 
-  // Byte 16: Comfort / frame marker
+  // Byte 16: Clear Econo / conflicting flags
   frame3[16] = 0x00;
 
-  // Checksum
+  // Recompute all checksums right before encoding pulses
+  frame1[7] = checksum(frame1);
+  frame2[7] = checksum(frame2);
   frame3[18] = checksum(frame3);
 
-  const pattern = [];
+  const f1Pulses = encodeFrame(frame1);
+  const f2Pulses = encodeFrame(frame2);
+  const f3Pulses = encodeFrame(frame3);
 
-  // Wake-up burst (5 pulses)
-  for (let i = 0; i < 5; i++) {
-    pattern.push(WAKE_MARK, WAKE_SPACE);
-  }
-  pattern.push(FRAME_GAP);
+  // Combined pattern with strict mark/space alternation:
+  // each frame ends with BIT_MARK, followed by FRAME_GAP (space), then next HDR_MARK
+  const pattern = [
+    ...f1Pulses,
+    FRAME_GAP,
+    ...f2Pulses,
+    FRAME_GAP,
+    ...f3Pulses,
+  ];
 
-  encodeFrame(frame1, pattern);
-  pattern.push(FRAME_GAP);
-
-  encodeFrame(frame2, pattern);
-  pattern.push(FRAME_GAP);
-
-  encodeFrame(frame3, pattern);
-
-  return { frequency: 38000, pattern };
+  return {
+    frequency: 38000,
+    pattern,
+    frames: [f1Pulses, f2Pulses, f3Pulses],
+    frame3Hex: toHexString(frame3),
+  };
 }
